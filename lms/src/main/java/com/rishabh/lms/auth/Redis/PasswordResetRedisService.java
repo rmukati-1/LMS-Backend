@@ -14,6 +14,9 @@ public class PasswordResetRedisService {
     private static final String RESET_TOKEN_PREFIX = "reset:token:";
     private static final int OTP_TTL_SECONDS = 10 * 60;   // 10 min
     private static final int RESET_TOKEN_TTL_SECONDS = 15 * 60; // 15 min
+    private static final String OTP_RATE_PREFIX = "otp:rate:";
+    private static final int OTP_RATE_LIMIT = 5;                 // max 5 OTPs
+    private static final int OTP_RATE_WINDOW_MINUTES = 15;       // per 15 minutes
 
     private final StringRedisTemplate redisTemplate;
 
@@ -45,5 +48,19 @@ public class PasswordResetRedisService {
     public void deleteResetToken(String resetToken) {
         String key = RESET_TOKEN_PREFIX + resetToken;
         redisTemplate.delete(key);
+    }
+
+    public boolean allowOtpRequest(String email) {
+        String normalizedEmail = email.toLowerCase();
+        String key = OTP_RATE_PREFIX + normalizedEmail;
+
+        Long count = redisTemplate.opsForValue().increment(key);
+        if (count == null) {
+            return false;
+        }
+        if (count == 1L) {
+            redisTemplate.expire(key, Duration.ofMinutes(OTP_RATE_WINDOW_MINUTES));
+        }
+        return count <= OTP_RATE_LIMIT;
     }
 }

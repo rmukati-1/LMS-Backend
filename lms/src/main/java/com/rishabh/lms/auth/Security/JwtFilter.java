@@ -1,6 +1,9 @@
 package com.rishabh.lms.auth.Security;
 
 import com.rishabh.lms.auth.Service.JwtUtil;
+import com.rishabh.lms.common.ErrorCode;
+import com.rishabh.lms.common.dto.ErrorResponse;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.rishabh.lms.user.Role;
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
@@ -14,6 +17,8 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
+import io.jsonwebtoken.ExpiredJwtException;
+import io.jsonwebtoken.JwtException;
 
 import java.io.IOException;
 import java.util.List;
@@ -24,6 +29,7 @@ import java.util.stream.Stream;
 public class JwtFilter extends OncePerRequestFilter {
 
     private final JwtUtil jwtUtil;
+    private final ObjectMapper objectMapper;
 
     @Override
     protected void doFilterInternal(
@@ -41,20 +47,29 @@ public class JwtFilter extends OncePerRequestFilter {
 
         String authHeader = request.getHeader("Authorization");
         if (authHeader == null || !authHeader.startsWith("Bearer ")) {
-            sendUnauthorized(response, "Missing or invalid Authorization header");
+            sendError(response, 401,
+                    ErrorCode.TOKEN_INVALID,
+                    "Missing or invalid Authorization header."
+            );
             return;
         }
 
         String token = authHeader.substring(7).trim();
         if (token.isEmpty()) {
-            sendUnauthorized(response, "Empty token");
+            sendError(response, 401,
+                    ErrorCode.TOKEN_INVALID,
+                    "Empty token."
+            );
             return;
         }
 
         try {
             // Do not accept refresh tokens as access tokens
             if (jwtUtil.isRefreshToken(token)) {
-                sendUnauthorized(response, "Refresh token not allowed here");
+                sendError(response, 401,
+                        ErrorCode.TOKEN_EXPIRED,
+                        "Refresh token not allowed here."
+                );
                 return;
             }
 
@@ -74,15 +89,37 @@ public class JwtFilter extends OncePerRequestFilter {
             SecurityContextHolder.getContext().setAuthentication(authentication);
 
             filterChain.doFilter(request, response);
-        } catch (Exception e) {
-            sendUnauthorized(response, "Invalid or expired token");
+        } catch (ExpiredJwtException e) {
+            // Token expired — iOS will refresh and retry
+            sendError(response, 401,
+                    ErrorCode.TOKEN_EXPIRED,
+                    "Access token expired."
+            );
+
+        } catch (JwtException e) {
+            // Token invalid/tampered — iOS will force logout
+            sendError(response, 401,
+                    ErrorCode.TOKEN_INVALID,
+                    "Invalid token. Please login again."
+            );
         }
     }
 
-    private void sendUnauthorized(HttpServletResponse response, String message) throws IOException {
-        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setContentType("application/json");
-        response.setCharacterEncoding("UTF-8");
-        response.getWriter().write("{\"error\":\"Unauthorized\",\"message\":\"" + message + "\"}");
+    private void sendError(
+            HttpServletResponse response,
+            int status,
+            ErrorCode code,
+            String message) {
+        try {
+            response.setStatus(status);
+            response.setContentType("application/json");
+            response.getWriter().write(
+                    objectMapper.writeValueAsString(
+                            new ErrorResponse(message, code.name(), status)
+                    )
+            );
+        } catch (Exception e) {
+          //  log.error("Failed to write error response", e);
+        }
     }
 }

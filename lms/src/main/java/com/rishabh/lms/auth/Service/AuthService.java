@@ -4,6 +4,12 @@ import com.rishabh.lms.auth.DTO.Request.*;
 import com.rishabh.lms.auth.DTO.Response.*;
 import com.rishabh.lms.auth.Entity.RefreshToken;
 import com.rishabh.lms.auth.Redis.PasswordResetRedisService;
+import com.rishabh.lms.common.*;
+import com.rishabh.lms.common.exception.DuplicateResourceException;
+import com.rishabh.lms.common.exception.ExpiredException;
+import com.rishabh.lms.common.exception.RateLimitException;
+import com.rishabh.lms.common.exception.ResourceNotFoundException;
+import com.rishabh.lms.common.exception.UnauthorizedException;
 import com.rishabh.lms.user.User;
 import com.rishabh.lms.user.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -27,10 +33,14 @@ public class AuthService {
 
     public LoginResponse login(LoginRequest request){
         User user = userRepository.findByEmail(request.email())
-                .orElseThrow(() -> new RuntimeException("Invalid email or password"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "No account found with this email."
+                ));
 
         if (!passwordEncoder.matches(request.password(), user.getPassword())) {
-            throw new RuntimeException("Invalid email or password");
+            throw new UnauthorizedException(
+                    "Incorrect email or password."
+            );
         }
 
         String accessToken = jwtUtil.generateAccessToken(user.getId(), user.getEmail(), user.getRole());
@@ -56,21 +66,41 @@ public class AuthService {
 
         try {
             if (!jwtUtil.isRefreshToken(token)) {
-                throw new RuntimeException("Invalid refresh token");
+                throw new UnauthorizedException(
+                        "Invalid refresh token.",
+                        ErrorCode.REFRESH_TOKEN_INVALID
+                );
             }
+        } catch (UnauthorizedException e) {
+            throw e; // re-throw our own exception
         } catch (Exception e) {
-            throw new RuntimeException("Invalid or expired refresh token");
+            // JwtException from isRefreshToken parsing
+            throw new UnauthorizedException(
+                    "Invalid or expired refresh token.",
+                    ErrorCode.REFRESH_TOKEN_INVALID
+            );
         }
 
         RefreshToken stored = refreshTokenService.findByToken(token)
-                .orElseThrow(() -> new RuntimeException("Invalid or expired refresh token"));
+                .orElseThrow(() -> new UnauthorizedException(
+                        "Session not found. Please login again.",
+                        ErrorCode.REFRESH_TOKEN_INVALID
+                ));
+
+        // 410 — found in DB but expired
         if (!refreshTokenService.isValid(stored)) {
-            throw new RuntimeException("Invalid or expired refresh token");
+            throw new ExpiredException(
+                    "Session expired. Please login again.",
+                    ErrorCode.REFRESH_TOKEN_EXPIRED
+            );
         }
 
+        // 404 — user deleted after token was issued
         long userId = jwtUtil.getUserIdFromToken(token);
         User user = userRepository.findById(userId)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "User not found."
+                ));
 
         refreshTokenService.revokeByToken(token);
         String newAccessToken = jwtUtil.generateAccessToken(user.getId(), user.getEmail(), user.getRole());
@@ -92,7 +122,9 @@ public class AuthService {
 
     public RegistartionResponse register(RegisterRequest request) {
         if (userRepository.existsByEmail(request.email())) {
-            throw new RuntimeException("Email already registered");
+            throw new DuplicateResourceException(
+                    "This email is already registered."
+            );
         }
 
         User user = User.builder()
@@ -117,6 +149,14 @@ public class AuthService {
 
     public ForgotPasswordResponse forgotPassword(ForgotPasswordRequest request) {
         String email = request.email().trim().toLowerCase();
+
+        if (!passwordResetRedisService.allowOtpRequest(email)) {
+            throw new RateLimitException(
+                    "Too many OTP requests. Please try again later.",
+                    ErrorCode.OTP_RATE_LIMITED
+            );
+        }
+
         if (userRepository.existsByEmail(email)) {
             String otp = generateOtp();
             passwordResetRedisService.saveOtp(email, otp);
@@ -132,8 +172,19 @@ public class AuthService {
     public VerifyOtpResponse verifyResetOtp(VerifyOtpRequest request) {
         String email = request.email().trim().toLowerCase();
         String storedOtp = passwordResetRedisService.getOtp(email);
-        if (storedOtp == null || !storedOtp.equals(request.otp().trim())) {
-            throw new RuntimeException("Invalid or expired code");
+        if (storedOtp == null) {
+            throw new ExpiredException(
+                    "OTP has expired. Please request a new one.",
+                    ErrorCode.OTP_EXPIRED
+            );
+        }
+
+        // 401 — OTP found but wrong value
+        if (!storedOtp.equals(request.otp().trim())) {
+            throw new UnauthorizedException(
+                    "Invalid OTP. Please check and try again.",
+                    ErrorCode.OTP_INVALID
+            );
         }
         passwordResetRedisService.deleteOtp(email);
         String resetToken = UUID.randomUUID().toString();
@@ -147,10 +198,15 @@ public class AuthService {
     public ResetPasswordResponse resetPassword(ResetPasswordRequest request) {
         String email = passwordResetRedisService.getEmailByResetToken(request.resetToken());
         if (email == null) {
-            throw new RuntimeException("Link expired. Please request a new one.");
+            throw new ExpiredException(
+                    "Link expired. Please request a new one.",
+                    ErrorCode.RESET_TOKEN_EXPIRED
+            );
         }
         User user = userRepository.findByEmail(email)
-                .orElseThrow(() -> new RuntimeException("User not found"));
+                .orElseThrow(() -> new ResourceNotFoundException(
+                        "User not found."
+                ));
         user.setPassword(passwordEncoder.encode(request.newPassword()));
         userRepository.save(user);
         passwordResetRedisService.deleteResetToken(request.resetToken());

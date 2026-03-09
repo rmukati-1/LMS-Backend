@@ -1,0 +1,41 @@
+package com.rishabh.lms.common;
+
+public enum ErrorCode {
+
+    // Auth
+    INVALID_CREDENTIALS,
+    ACCOUNT_NOT_VERIFIED,
+    ACCOUNT_DISABLED,
+    TOKEN_EXPIRED,
+    TOKEN_INVALID,
+    REFRESH_TOKEN_EXPIRED,
+    REFRESH_TOKEN_INVALID,
+
+    // OTP
+    OTP_INVALID,
+    OTP_EXPIRED,
+    OTP_RATE_LIMITED,
+
+    // Reset Password
+    RESET_TOKEN_EXPIRED,
+    RESET_TOKEN_INVALID,
+
+    // Resource
+    RESOURCE_NOT_FOUND,
+    ALREADY_EXISTS,
+    ALREADY_ENROLLED,
+
+    // Permission
+    FORBIDDEN,
+    INSUFFICIENT_ROLE,
+
+    // Rate Limit
+    RATE_LIMITED,
+    AI_RATE_LIMITED,
+
+    // Server
+    INTERNAL_ERROR,
+    AI_UNAVAILABLE,
+    EMAIL_FAILED,
+    VALIDATION_FAILED
+}
