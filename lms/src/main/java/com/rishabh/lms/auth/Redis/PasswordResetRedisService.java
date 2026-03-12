@@ -51,8 +51,7 @@ public class PasswordResetRedisService {
     }
 
     public boolean allowOtpRequest(String email) {
-        String normalizedEmail = email.toLowerCase();
-        String key = OTP_RATE_PREFIX + normalizedEmail;
+        String key = OTP_RATE_PREFIX + email;
 
         Long count = redisTemplate.opsForValue().increment(key);
         if (count == null) {
